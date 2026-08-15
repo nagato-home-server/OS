@@ -24,6 +24,7 @@
 #include "hubos/shared_resource.h"
 #include "hubos/service_endpoints.h"
 #include "hubos/root_task.h"
+#include "hubos/root_task_shell.h"
 #include "hubos/runtime_config.h"
 #include "hubos/microkit_transport.h"
 #include "hubos/microkit_generated.h"
@@ -130,6 +131,11 @@ typedef struct {
   bool fail_discover;
 } test_bus_backend_t;
 
+typedef struct {
+  char buffer[4096];
+  size_t length;
+} test_shell_output_t;
+
 static bool test_device_backend_set_owner(void *context,
                                           hubos_device_server_t *server,
                                           hubos_id_t owner_session_id) {
@@ -235,6 +241,53 @@ static bool test_bus_backend_discover(void *context,
 static const hubos_bus_manager_ops_t test_bus_backend_ops = {
   .discover = test_bus_backend_discover,
 };
+
+static void test_shell_puts(const char *text, void *context) {
+  test_shell_output_t *output = context;
+  size_t text_len = 0;
+  size_t available = 0;
+
+  assert(output != NULL);
+  assert(text != NULL);
+
+  text_len = strlen(text);
+  if (output->length >= sizeof(output->buffer) - 1u) {
+    return;
+  }
+
+  available = sizeof(output->buffer) - output->length - 1u;
+  if (text_len > available) {
+    text_len = available;
+  }
+
+  memcpy(output->buffer + output->length, text, text_len);
+  output->length += text_len;
+  output->buffer[output->length] = '\0';
+}
+
+static void test_shell_putu64(uint64_t value, void *context) {
+  char digits[32];
+
+  snprintf(digits, sizeof(digits), "%llu", (unsigned long long)value);
+  test_shell_puts(digits, context);
+}
+
+static void test_shell_reset_output(test_shell_output_t *output) {
+  assert(output != NULL);
+  output->length = 0;
+  output->buffer[0] = '\0';
+}
+
+static bool test_shell_output_contains(const test_shell_output_t *output, const char *needle) {
+  return output != NULL && needle != NULL && strstr(output->buffer, needle) != NULL;
+}
+
+static bool test_shell_run(hubos_system_t *system,
+                           const hubos_root_task_shell_io_t *io,
+                           int argc,
+                           char **argv) {
+  return hubos_root_task_shell_execute(system, argc, argv, io);
+}
 
 static const hubos_audit_event_t *audit_find_event_type(const hubos_audit_log_t *log,
                                                         hubos_audit_event_type_t type) {
@@ -2505,6 +2558,187 @@ static void test_microkit_transport_msginfo_bridge(void) {
   assert(microkit_msginfo_get_count(msginfo) == 4);
 }
 
+static void test_root_task_shell_vm_lifecycle(void) {
+  hubos_system_t system;
+  test_shell_output_t output = {{0}, 0};
+  hubos_root_task_shell_io_t io = {
+    .puts_fn = test_shell_puts,
+    .putu64_fn = test_shell_putu64,
+    .context = &output,
+  };
+  char *status_command[] = {"vm", "status"};
+  char *boot_status_command[] = {"boot", "status"};
+  char *boot_complete_firmware_command[] = {"boot", "complete", "firmware"};
+  char *audit_count_command[] = {"audit", "count"};
+  char *audit_list_command[] = {"audit", "list"};
+  char *audit_clear_command[] = {"audit", "clear"};
+  char *start_command[] = {"vm", "start"};
+  char *complete_boot_command[] = {"vm", "complete-boot"};
+  char *fail_command[] = {"vm", "fail", "9"};
+  char *profile_command[] = {"vm", "profile", "linux-dev"};
+  char *guest_memory_command[] = {"vm", "guest-memory", "4096"};
+  char *attach_net_command[] = {"vm", "attach-net", "200"};
+  char *attach_blk_command[] = {"vm", "attach-blk", "201"};
+  char *console_status_command[] = {"vm", "console", "status"};
+  char *console_attach_command[] = {"vm", "console", "attach"};
+  char *console_relay_on_command[] = {"vm", "console", "relay", "on", "uart16550"};
+  char *console_relay_off_command[] = {"vm", "console", "relay", "off"};
+  char *console_write_command[] = {"vm", "console", "write", "uname"};
+  char *service_list_command[] = {"vm", "service", "list"};
+  char *service_add_web_command[] = {"vm", "service", "add", "web", "/srv/web", "8080", "300"};
+  char *service_add_api_command[] = {"vm", "service", "add", "api", "/srv/api", "9090", "301"};
+  char *service_start_web_command[] = {"vm", "service", "start", "1"};
+  char *service_start_api_command[] = {"vm", "service", "start", "2"};
+  char *service_stop_web_command[] = {"vm", "service", "stop", "1"};
+  char *service_remove_web_command[] = {"vm", "service", "remove", "1"};
+  char *stop_command[] = {"vm", "stop"};
+
+  hubos_system_init(&system, "root-key");
+
+  assert(test_shell_run(&system, &io, 2, status_command));
+  assert(test_shell_output_contains(&output, "vm.state=stopped"));
+  assert(test_shell_output_contains(&output, "vm.profile=linux-dev"));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 2, boot_status_command));
+  assert(test_shell_output_contains(&output, "boot.firmware=pending"));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 3, boot_complete_firmware_command));
+  assert(test_shell_output_contains(&output, "boot step completed"));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 2, boot_status_command));
+  assert(test_shell_output_contains(&output, "boot.firmware=complete"));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 2, audit_count_command));
+  assert(test_shell_output_contains(&output, "audit.count=1"));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 2, audit_list_command));
+  assert(test_shell_output_contains(&output, "type=boot-step-completed"));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 2, start_command));
+  assert(test_shell_output_contains(&output, "vm start failed"));
+  assert(system.vm_server.state == HUBOS_VM_STOPPED);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 3, profile_command));
+  assert(test_shell_output_contains(&output, "selected profile linux-dev"));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 3, guest_memory_command));
+  assert(test_shell_output_contains(&output, "vm guest memory updated"));
+  assert(system.vm_server.vm.guest_memory_id == 4096);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 3, attach_net_command));
+  assert(test_shell_output_contains(&output, "vm attachment updated"));
+  assert(system.vm_server.vm.virtio_net_session_id == 200);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 3, attach_blk_command));
+  assert(test_shell_output_contains(&output, "vm attachment updated"));
+  assert(system.vm_server.vm.virtio_blk_session_id == 201);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 2, start_command));
+  assert(test_shell_output_contains(&output, "vm started"));
+  assert(system.vm_server.state == HUBOS_VM_RUNNING);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 7, service_add_web_command));
+  assert(test_shell_output_contains(&output, "vm.service.id=1"));
+  assert(system.vm_server.service_count == 1);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 7, service_add_api_command));
+  assert(test_shell_output_contains(&output, "vm.service.id=2"));
+  assert(system.vm_server.service_count == 2);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 3, service_list_command));
+  assert(test_shell_output_contains(&output, "vm.service.count=2"));
+  assert(test_shell_output_contains(&output, "name=web"));
+  assert(test_shell_output_contains(&output, "name=api"));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 4, service_start_web_command));
+  assert(test_shell_output_contains(&output, "vm service started"));
+  assert(system.vm_server.services[0].state == HUBOS_VM_SERVICE_RUNNING);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 4, service_start_api_command));
+  assert(test_shell_output_contains(&output, "vm service started"));
+  assert(system.vm_server.services[1].state == HUBOS_VM_SERVICE_RUNNING);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 4, service_stop_web_command));
+  assert(test_shell_output_contains(&output, "vm service stopped"));
+  assert(system.vm_server.services[0].state == HUBOS_VM_SERVICE_STOPPED);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 4, service_remove_web_command));
+  assert(test_shell_output_contains(&output, "vm service removed"));
+  assert(system.vm_server.service_count == 1);
+  assert(strcmp(system.vm_server.services[0].name, "api") == 0);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 3, console_attach_command));
+  assert(test_shell_output_contains(&output, "guest serial relay unavailable"));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 5, console_relay_on_command));
+  assert(test_shell_output_contains(&output, "vm console relay enabled"));
+  assert(hubos_system_vm_console_relay_available(&system));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 3, console_status_command));
+  assert(test_shell_output_contains(&output, "vm.console=available"));
+  assert(test_shell_output_contains(&output, "vm.console.attached=false"));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 3, console_attach_command));
+  assert(test_shell_output_contains(&output, "vm console attached"));
+  assert(system.vm_server.console_attached);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 4, console_write_command));
+  assert(test_shell_output_contains(&output, "vm console write queued"));
+  assert(system.vm_server.console_tx_bytes == 5);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 4, console_relay_off_command));
+  assert(test_shell_output_contains(&output, "vm console relay disabled"));
+  assert(!hubos_system_vm_console_relay_available(&system));
+  assert(!system.vm_server.console_attached);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 3, fail_command));
+  assert(test_shell_output_contains(&output, "vm failed"));
+  assert(system.vm_server.state == HUBOS_VM_FAILED);
+  assert(system.vm_server.services[0].state == HUBOS_VM_SERVICE_STOPPED);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 2, complete_boot_command));
+  assert(test_shell_output_contains(&output, "vm complete-boot failed"));
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 2, stop_command));
+  assert(test_shell_output_contains(&output, "vm stopped"));
+  assert(system.vm_server.state == HUBOS_VM_STOPPED);
+  assert(!system.vm_server.console_attached);
+
+  test_shell_reset_output(&output);
+  assert(test_shell_run(&system, &io, 2, audit_clear_command));
+  assert(test_shell_output_contains(&output, "audit cleared"));
+  assert(hubos_audit_log_count(&system.audit_log) == 0);
+
+  hubos_system_destroy(&system);
+}
+
 static void test_app_container_vm_models(void) {
   hubos_system_t control_system;
   hubos_resource_envelope_t envelope;
@@ -2904,6 +3138,7 @@ int main(void) {
   test_microkit_transport_codec();
   test_microkit_transport_msginfo_bridge();
   test_linux_usbio_backend();
+  test_root_task_shell_vm_lifecycle();
   test_app_container_vm_models();
   return 0;
 }

@@ -786,6 +786,48 @@ bool hubos_system_write_vm_console(hubos_system_t *system, const char *text, siz
   return hubos_vm_server_console_write(&system->vm_server, text, text_len);
 }
 
+bool hubos_system_add_vm_service(hubos_system_t *system,
+                                 const char *name,
+                                 const char *image,
+                                 unsigned port,
+                                 hubos_id_t session_id,
+                                 hubos_id_t *out_service_id) {
+  if (system == NULL) {
+    return false;
+  }
+
+  return hubos_vm_server_add_service(&system->vm_server,
+                                     name,
+                                     image,
+                                     port,
+                                     session_id,
+                                     out_service_id);
+}
+
+bool hubos_system_start_vm_service(hubos_system_t *system, hubos_id_t service_id) {
+  if (system == NULL) {
+    return false;
+  }
+
+  return hubos_vm_server_start_service(&system->vm_server, service_id);
+}
+
+bool hubos_system_stop_vm_service(hubos_system_t *system, hubos_id_t service_id) {
+  if (system == NULL) {
+    return false;
+  }
+
+  return hubos_vm_server_stop_service(&system->vm_server, service_id);
+}
+
+bool hubos_system_remove_vm_service(hubos_system_t *system, hubos_id_t service_id) {
+  if (system == NULL) {
+    return false;
+  }
+
+  return hubos_vm_server_remove_service(&system->vm_server, service_id);
+}
+
 bool hubos_system_describe_vm(const hubos_system_t *system,
                               hubos_service_descriptor_t *out_descriptor) {
   return hubos_vm_server_describe(&system->vm_server, out_descriptor);

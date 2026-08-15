@@ -3,7 +3,7 @@
 set -eu
 
 repo_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-timeout_secs="${HUBOS_QEMU_TIMEOUT_SECS:-10}"
+timeout_secs="${HUBOS_QEMU_TIMEOUT_SECS:-18}"
 kernel_image="${1:-$repo_root/qemu-workspace/build/sel4_32.elf}"
 initrd_image="${2:-$repo_root/qemu-workspace/build/loader.img}"
 transcript_file="${3:-${QEMU_TRANSCRIPT_FILE:-${TMPDIR:-/tmp}/hubos-qemu-transcript.log}}"

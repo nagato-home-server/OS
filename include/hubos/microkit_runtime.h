@@ -20,6 +20,7 @@ const hubos_microkit_endpoint_binding_t *hubos_microkit_runtime_binding(
   unsigned badge);
 bool hubos_microkit_runtime_validate(const hubos_microkit_runtime_t *runtime);
 bool hubos_microkit_runtime_bootstrap(hubos_microkit_runtime_t *runtime);
+bool hubos_microkit_runtime_mark_ready(hubos_microkit_runtime_t *runtime);
 bool hubos_microkit_runtime_is_bootstrapped(const hubos_microkit_runtime_t *runtime);
 
 bool hubos_microkit_runtime_dispatch_root_task(hubos_microkit_runtime_t *runtime,

@@ -63,8 +63,8 @@ if [ ! -d "$generated_dir" ]; then
 fi
 
 component_count="$(find "$generated_dir" -mindepth 2 -maxdepth 2 -name component.json | wc -l | awk '{print $1}')"
-if [ "$component_count" -lt 13 ]; then
-  echo "Expected at least 13 generated Microkit components, found $component_count" >&2
+if [ "$component_count" -lt 16 ]; then
+  echo "Expected at least 16 generated Microkit components, found $component_count" >&2
   exit 1
 fi
 
@@ -76,7 +76,10 @@ for entrypoint in \
   "hub" \
   "driver-service" \
   "network-server" \
-  "device-server"
+  "device-server" \
+  "storage-server" \
+  "display-server" \
+  "vm-server"
 do
   main_file="$generated_dir/$entrypoint/main.c"
   if [ ! -f "$main_file" ]; then
@@ -104,8 +107,9 @@ do
     exit 1
   fi
 
-  if ! grep -Fq "hubos_generated_matches_badge" "$main_file"; then
-    echo "Missing badge validation helper in $main_file" >&2
+  if ! grep -Fq "hubos_generated_matches_badge" "$main_file" &&
+     ! grep -Fq "hubos_generated_matches_endpoint_channel" "$main_file"; then
+    echo "Missing endpoint validation helper in $main_file" >&2
     exit 1
   fi
 
@@ -160,6 +164,17 @@ do
     exit 1
   fi
 done
+
+root_task_main="$generated_dir/root-task/main.c"
+if ! grep -Fq "hubos_system_set_vm_console_relay(&hubos_generated_system, true" "$root_task_main"; then
+  echo "Generated Root Task shell does not enable the VM console relay" >&2
+  exit 1
+fi
+
+if ! grep -Fq "hubos_generated_shell_run_foreground" "$root_task_main"; then
+  echo "Generated Root Task shell does not expose a foreground interactive loop" >&2
+  exit 1
+fi
 
 if [ ! -f "$generated_dir/manifest.json" ]; then
   echo "Missing generated manifest: $generated_dir/manifest.json" >&2

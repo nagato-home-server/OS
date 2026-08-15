@@ -268,6 +268,15 @@ bool hubos_system_vm_console_relay_available(const hubos_system_t *system);
 bool hubos_system_attach_vm_console(hubos_system_t *system);
 bool hubos_system_detach_vm_console(hubos_system_t *system);
 bool hubos_system_write_vm_console(hubos_system_t *system, const char *text, size_t text_len);
+bool hubos_system_add_vm_service(hubos_system_t *system,
+                                 const char *name,
+                                 const char *image,
+                                 unsigned port,
+                                 hubos_id_t session_id,
+                                 hubos_id_t *out_service_id);
+bool hubos_system_start_vm_service(hubos_system_t *system, hubos_id_t service_id);
+bool hubos_system_stop_vm_service(hubos_system_t *system, hubos_id_t service_id);
+bool hubos_system_remove_vm_service(hubos_system_t *system, hubos_id_t service_id);
 bool hubos_system_describe_vm(const hubos_system_t *system,
                               hubos_service_descriptor_t *out_descriptor);
 

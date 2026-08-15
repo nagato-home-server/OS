@@ -17,6 +17,9 @@ This repository now carries a host-side model of the Microkit service graph.
 - `Driver Service`
 - `Network Server`
 - `Device Server`
+- `Storage Server`
+- `Display Server`
+- `VM Server`
 
 ## Endpoint Bindings
 
@@ -30,6 +33,9 @@ The host-side Microkit layout currently assigns these endpoint badges:
 - `5`: `Driver Service`
 - `6`: `Network Server`
 - `12`: `Device Server`
+- `13`: `Storage Server`
+- `14`: `Display Server`
+- `15`: `VM Server`
 
 These are the service endpoints that steady-state IPC is wired through.
 
@@ -51,6 +57,9 @@ Microkit sources:
 - `Driver Service`: endpoint, notification
 - `Network Server`: endpoint, notification, shared memory
 - `Device Server`: endpoint, notification, IRQ, shared memory
+- `Storage Server`: endpoint, notification, shared memory
+- `Display Server`: endpoint, notification, shared memory
+- `VM Server`: endpoint, notification, shared memory
 
 ## Properties
 
@@ -102,6 +111,9 @@ consumer.
 11. `Driver Service`
 12. `Network Server`
 13. `Device Server`
+14. `Storage Server`
+15. `Display Server`
+16. `VM Server`
 
 ## Current Use
 
