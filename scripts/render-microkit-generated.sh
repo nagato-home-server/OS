@@ -27,6 +27,7 @@ if [ -n "$imported_generated_source" ]; then
   exit 0
 fi
 
+rm -rf "$out_dir/generated"
 mkdir -p "$out_dir/generated"
 
 cat > "$out_dir/generated/manifest.json" <<'EOF'
@@ -47,7 +48,8 @@ cat > "$out_dir/generated/manifest.json" <<'EOF'
     {"name": "Network Server", "badge": 6, "bootstrap_only": false, "channels": ["endpoint", "notification", "shared-memory"]},
     {"name": "Device Server", "badge": 12, "bootstrap_only": false, "channels": ["endpoint", "notification", "irq", "shared-memory"]},
     {"name": "Storage Server", "badge": 13, "bootstrap_only": false, "channels": ["endpoint", "notification", "shared-memory"]},
-    {"name": "Display Server", "badge": 14, "bootstrap_only": false, "channels": ["endpoint", "notification", "shared-memory"]}
+    {"name": "Display Server", "badge": 14, "bootstrap_only": false, "channels": ["endpoint", "notification", "shared-memory"]},
+    {"name": "VM Server", "badge": 15, "bootstrap_only": false, "channels": ["endpoint", "notification", "shared-memory"]}
   ]
 }
 EOF
@@ -162,7 +164,7 @@ static hubos_microkit_runtime_t hubos_generated_runtime;
 static void hubos_generated_bootstrap(void) {
   hubos_system_init(&hubos_generated_system, "root-key");
   hubos_microkit_runtime_init(&hubos_generated_runtime, &hubos_generated_system);
-  (void)hubos_microkit_kernel_bootstrap(&hubos_generated_runtime);
+  (void)hubos_microkit_runtime_mark_ready(&hubos_generated_runtime);
 }
 
 static bool hubos_generated_supports_endpoint(void) {
@@ -247,6 +249,9 @@ static bool hubos_generated_build_handshake_request(hubos_microkit_ipc_request_t
     return true;
   case HUBOS_MICROKIT_COMPONENT_DISPLAY_SERVER:
     request->operation = HUBOS_MICROKIT_DISPLAY_OP_DESCRIBE;
+    return true;
+  case HUBOS_MICROKIT_COMPONENT_VM_SERVER:
+    request->operation = HUBOS_MICROKIT_VM_OP_DESCRIBE;
     return true;
   default:
     return false;
@@ -427,11 +432,31 @@ uint64_t hubos_generated_com1_ioport;
 uint64_t hubos_generated_com1_addr;
 static char hubos_generated_shell_line[128];
 static size_t hubos_generated_shell_line_len;
+static bool hubos_generated_shell_started;
 
 static void hubos_generated_bootstrap(void) {
+  const hubos_app_vm_runtime_profile_t *profile = NULL;
+
   hubos_system_init(&hubos_generated_system, "root-key");
   hubos_microkit_runtime_init(&hubos_generated_runtime, &hubos_generated_system);
   (void)hubos_microkit_kernel_bootstrap(&hubos_generated_runtime);
+
+  profile = hubos_runtime_config_default_profile();
+  if (hubos_app_vm_runtime_profile_validate(profile)) {
+    (void)hubos_system_select_vm_runtime_profile(&hubos_generated_system, profile);
+    (void)hubos_system_set_vm_guest_memory(&hubos_generated_system, 1);
+    if (profile->resources.virtio_net) {
+      (void)hubos_system_attach_vm_virtio_net(&hubos_generated_system, 2);
+    }
+    if (profile->resources.virtio_blk) {
+      (void)hubos_system_attach_vm_virtio_blk(&hubos_generated_system, 3);
+    }
+    (void)hubos_system_set_vm_restart_policy(&hubos_generated_system, HUBOS_VM_RESTART_MANUAL, 0);
+    if (hubos_system_start_vm(&hubos_generated_system)) {
+      (void)hubos_system_complete_vm_boot(&hubos_generated_system);
+    }
+    hubos_system_set_vm_console_relay(&hubos_generated_system, true, "uart16550");
+  }
 }
 
 static bool hubos_generated_serial_available(void) {
@@ -572,17 +597,15 @@ static void hubos_generated_shell_run(void) {
     return;
   }
 
-  hubos_generated_serial_init();
-  hubos_generated_serial_puts("HubOS Shell: ready\n");
-  hubos_generated_shell_prompt();
+  if (!hubos_generated_shell_started) {
+    hubos_generated_serial_init();
+    hubos_generated_serial_puts("HubOS Shell: ready\n");
+    hubos_generated_shell_prompt();
+    hubos_generated_shell_started = true;
+  }
 
-  for (;;) {
+  while (hubos_generated_serial_can_read()) {
     char ch = '\0';
-
-    if (!hubos_generated_serial_can_read()) {
-      seL4_Yield();
-      continue;
-    }
 
     ch = hubos_generated_serial_getc();
     if (ch == '\r' || ch == '\n') {
@@ -615,6 +638,22 @@ static void hubos_generated_shell_run(void) {
 
     hubos_generated_shell_line[hubos_generated_shell_line_len++] = ch;
     hubos_generated_serial_putc(ch);
+  }
+}
+
+static void hubos_generated_shell_run_foreground(void) {
+  for (unsigned spin = 0; spin < 50000u; ++spin) {
+    seL4_Yield();
+  }
+
+  hubos_generated_shell_run();
+
+  for (;;) {
+    if (!hubos_generated_serial_can_read()) {
+      seL4_Yield();
+      continue;
+    }
+    hubos_generated_shell_run();
   }
 }
 
@@ -857,14 +896,16 @@ void init(void) {
   microkit_dbg_puts(": init\n");
   microkit_dbg_puts(HUBOS_MICROKIT_COMPONENT_NAME);
   microkit_dbg_puts(": init complete\n");
-  hubos_generated_shell_run();
+  hubos_generated_shell_run_foreground();
 }
 
 void notified(microkit_channel ch) {
+  hubos_generated_shell_run();
   hubos_generated_handle_notification(ch);
 }
 
 microkit_msginfo protected(microkit_channel ch, microkit_msginfo msginfo) {
+  hubos_generated_shell_run();
   return hubos_generated_handle_protected_call(ch, msginfo);
 }
 
@@ -925,7 +966,7 @@ static hubos_microkit_runtime_t hubos_generated_runtime;
 static void hubos_generated_bootstrap(void) {
   hubos_system_init(&hubos_generated_system, "root-key");
   hubos_microkit_runtime_init(&hubos_generated_runtime, &hubos_generated_system);
-  (void)hubos_microkit_kernel_bootstrap(&hubos_generated_runtime);
+  (void)hubos_microkit_runtime_mark_ready(&hubos_generated_runtime);
 }
 
 static bool hubos_generated_supports_endpoint(void) {
@@ -1010,6 +1051,9 @@ static bool hubos_generated_build_handshake_request(hubos_microkit_ipc_request_t
     return true;
   case HUBOS_MICROKIT_COMPONENT_DISPLAY_SERVER:
     request->operation = HUBOS_MICROKIT_DISPLAY_OP_DESCRIBE;
+    return true;
+  case HUBOS_MICROKIT_COMPONENT_VM_SERVER:
+    request->operation = HUBOS_MICROKIT_VM_OP_DESCRIBE;
     return true;
   default:
     return false;
@@ -1256,6 +1300,7 @@ emit_component "network-server" "Network Server" "6" "false" "true" "\"endpoint\
 emit_component "device-server" "Device Server" "12" "false" "true" "\"endpoint\",\"notification\",\"irq\",\"shared-memory\"" "endpoint, notification, irq, shared-memory" "device" "\"HUBOS_MICROKIT_COMPONENT_ROOT_TASK\",\"HUBOS_MICROKIT_COMPONENT_CAPABILITY_MANAGER\",\"HUBOS_MICROKIT_COMPONENT_SESSION_MANAGER\",\"HUBOS_MICROKIT_COMPONENT_DMA_MANAGER\",\"HUBOS_MICROKIT_COMPONENT_BUS_MANAGERS\"" "Root Task, Capability Manager, Session Manager, DMA Manager, Bus Managers" "true" "true" "true" "true" "HUBOS_MICROKIT_COMPONENT_DEVICE_SERVER"
 emit_component "storage-server" "Storage Server" "13" "false" "true" "\"endpoint\",\"notification\",\"shared-memory\"" "endpoint, notification, shared-memory" "device" "\"HUBOS_MICROKIT_COMPONENT_ROOT_TASK\",\"HUBOS_MICROKIT_COMPONENT_SESSION_MANAGER\",\"HUBOS_MICROKIT_COMPONENT_HUB\",\"HUBOS_MICROKIT_COMPONENT_RESOURCE_REGISTRY\"" "Root Task, Session Manager, Hub, Resource Registry" "true" "true" "false" "true" "HUBOS_MICROKIT_COMPONENT_STORAGE_SERVER"
 emit_component "display-server" "Display Server" "14" "false" "true" "\"endpoint\",\"notification\",\"shared-memory\"" "endpoint, notification, shared-memory" "device" "\"HUBOS_MICROKIT_COMPONENT_ROOT_TASK\",\"HUBOS_MICROKIT_COMPONENT_SESSION_MANAGER\",\"HUBOS_MICROKIT_COMPONENT_HUB\",\"HUBOS_MICROKIT_COMPONENT_RESOURCE_REGISTRY\"" "Root Task, Session Manager, Hub, Resource Registry" "true" "true" "false" "true" "HUBOS_MICROKIT_COMPONENT_DISPLAY_SERVER"
+emit_component "vm-server" "VM Server" "15" "false" "true" "\"endpoint\",\"notification\",\"shared-memory\"" "endpoint, notification, shared-memory" "app" "\"HUBOS_MICROKIT_COMPONENT_ROOT_TASK\",\"HUBOS_MICROKIT_COMPONENT_SESSION_MANAGER\",\"HUBOS_MICROKIT_COMPONENT_MEMORY_MANAGER\",\"HUBOS_MICROKIT_COMPONENT_HUB\",\"HUBOS_MICROKIT_COMPONENT_NETWORK_SERVER\",\"HUBOS_MICROKIT_COMPONENT_STORAGE_SERVER\",\"HUBOS_MICROKIT_COMPONENT_DISPLAY_SERVER\"" "Root Task, Session Manager, Memory Manager, Hub, Network Server, Storage Server, Display Server" "true" "true" "false" "true" "HUBOS_MICROKIT_COMPONENT_VM_SERVER"
 
   cat > "$out_dir/generated/README.md" <<'EOF'
 # Generated Microkit Sources

@@ -54,7 +54,9 @@ The default boot path is therefore:
 4. confirm the HubOS console prints the VM control-plane markers:
    `VM Server: runtime profile=linux-dev`, `VM Server: boot complete`, and
    `Linux VM: control-plane startup confirmed`
-5. if you need a guest serial boot transcript, validate the standalone Linux
+5. confirm the HubOS interactive shell is available by checking for
+   `HubOS Shell: ready` and the `hubos>` prompt
+6. if you need a guest serial boot transcript, validate the standalone Linux
    image with `./scripts/smoke-linux-vm.sh /tmp/linux-vm.log`
 
 For log capture, set one or both of:

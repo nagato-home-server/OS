@@ -69,6 +69,21 @@ bool hubos_microkit_runtime_bootstrap(hubos_microkit_runtime_t *runtime) {
   return true;
 }
 
+bool hubos_microkit_runtime_mark_ready(hubos_microkit_runtime_t *runtime) {
+  if (runtime == NULL || runtime->system == NULL) {
+    return false;
+  }
+
+  if (!hubos_microkit_runtime_validate(runtime)) {
+    return false;
+  }
+
+  runtime->bootstrapped = true;
+  runtime->root_task.bootstrapped = true;
+  runtime->root_task.dormant = true;
+  return true;
+}
+
 bool hubos_microkit_runtime_is_bootstrapped(const hubos_microkit_runtime_t *runtime) {
   return runtime != NULL && runtime->bootstrapped && hubos_root_task_is_dormant(&runtime->root_task);
 }

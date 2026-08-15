@@ -18,6 +18,24 @@ typedef enum {
   HUBOS_VM_RESTART_AUTO,
 } hubos_vm_restart_policy_t;
 
+#define HUBOS_VM_SERVICE_MAX 16u
+#define HUBOS_VM_SERVICE_NAME_MAX 48u
+#define HUBOS_VM_SERVICE_IMAGE_MAX 96u
+
+typedef enum {
+  HUBOS_VM_SERVICE_STOPPED = 0,
+  HUBOS_VM_SERVICE_RUNNING,
+} hubos_vm_service_state_t;
+
+typedef struct {
+  hubos_id_t id;
+  hubos_id_t session_id;
+  unsigned port;
+  hubos_vm_service_state_t state;
+  char name[HUBOS_VM_SERVICE_NAME_MAX];
+  char image[HUBOS_VM_SERVICE_IMAGE_MAX];
+} hubos_vm_service_t;
+
 typedef struct {
   const char *backend_name;
   const char *console_backend_name;
@@ -36,7 +54,41 @@ typedef struct {
   bool console_attached;
   unsigned long long console_tx_bytes;
   unsigned long long console_rx_bytes;
+  hubos_vm_service_t services[HUBOS_VM_SERVICE_MAX];
+  size_t service_count;
+  hubos_id_t next_service_id;
 } hubos_vm_server_t;
+
+static inline bool hubos_vm_server_copy_text(char *dst,
+                                             size_t dst_capacity,
+                                             const char *src) {
+  size_t index = 0;
+
+  if (dst == NULL || dst_capacity == 0u || src == NULL || src[0] == '\0') {
+    return false;
+  }
+
+  for (; src[index] != '\0'; ++index) {
+    if (index + 1u >= dst_capacity) {
+      return false;
+    }
+    dst[index] = src[index];
+  }
+
+  dst[index] = '\0';
+  return true;
+}
+
+static inline const char *hubos_vm_service_state_name(hubos_vm_service_state_t state) {
+  switch (state) {
+  case HUBOS_VM_SERVICE_STOPPED:
+    return "stopped";
+  case HUBOS_VM_SERVICE_RUNNING:
+    return "running";
+  }
+
+  return "unknown";
+}
 
 static inline void hubos_vm_server_init(hubos_vm_server_t *server,
                                         const char *backend_name,
@@ -65,6 +117,140 @@ static inline void hubos_vm_server_init(hubos_vm_server_t *server,
   server->console_attached = false;
   server->console_tx_bytes = 0;
   server->console_rx_bytes = 0;
+  memset(server->services, 0, sizeof(server->services));
+  server->service_count = 0;
+  server->next_service_id = 1;
+}
+
+static inline hubos_vm_service_t *hubos_vm_server_find_service(hubos_vm_server_t *server,
+                                                               hubos_id_t service_id) {
+  if (server == NULL || service_id == HUBOS_ID_INVALID) {
+    return NULL;
+  }
+
+  for (size_t index = 0; index < server->service_count; ++index) {
+    if (server->services[index].id == service_id) {
+      return &server->services[index];
+    }
+  }
+
+  return NULL;
+}
+
+static inline const hubos_vm_service_t *hubos_vm_server_get_service(
+  const hubos_vm_server_t *server,
+  size_t index) {
+  if (server == NULL || index >= server->service_count) {
+    return NULL;
+  }
+
+  return &server->services[index];
+}
+
+static inline bool hubos_vm_server_service_name_exists(const hubos_vm_server_t *server,
+                                                       const char *name) {
+  if (server == NULL || name == NULL) {
+    return false;
+  }
+
+  for (size_t index = 0; index < server->service_count; ++index) {
+    if (strcmp(server->services[index].name, name) == 0) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+static inline bool hubos_vm_server_add_service(hubos_vm_server_t *server,
+                                               const char *name,
+                                               const char *image,
+                                               unsigned port,
+                                               hubos_id_t session_id,
+                                               hubos_id_t *out_service_id) {
+  hubos_vm_service_t *service = NULL;
+
+  if (server == NULL || name == NULL || image == NULL || port == 0u ||
+      port > 65535u || server->service_count >= HUBOS_VM_SERVICE_MAX ||
+      hubos_vm_server_service_name_exists(server, name)) {
+    return false;
+  }
+
+  service = &server->services[server->service_count];
+  memset(service, 0, sizeof(*service));
+  if (!hubos_vm_server_copy_text(service->name, sizeof(service->name), name) ||
+      !hubos_vm_server_copy_text(service->image, sizeof(service->image), image)) {
+    memset(service, 0, sizeof(*service));
+    return false;
+  }
+
+  service->id = server->next_service_id++;
+  service->session_id = session_id;
+  service->port = port;
+  service->state = HUBOS_VM_SERVICE_STOPPED;
+  server->service_count++;
+  if (out_service_id != NULL) {
+    *out_service_id = service->id;
+  }
+  return true;
+}
+
+static inline bool hubos_vm_server_start_service(hubos_vm_server_t *server,
+                                                 hubos_id_t service_id) {
+  hubos_vm_service_t *service = hubos_vm_server_find_service(server, service_id);
+
+  if (server == NULL || service == NULL || server->state != HUBOS_VM_RUNNING ||
+      service->state == HUBOS_VM_SERVICE_RUNNING) {
+    return false;
+  }
+
+  service->state = HUBOS_VM_SERVICE_RUNNING;
+  return true;
+}
+
+static inline bool hubos_vm_server_stop_service(hubos_vm_server_t *server,
+                                                hubos_id_t service_id) {
+  hubos_vm_service_t *service = hubos_vm_server_find_service(server, service_id);
+
+  if (service == NULL || service->state != HUBOS_VM_SERVICE_RUNNING) {
+    return false;
+  }
+
+  service->state = HUBOS_VM_SERVICE_STOPPED;
+  return true;
+}
+
+static inline bool hubos_vm_server_remove_service(hubos_vm_server_t *server,
+                                                  hubos_id_t service_id) {
+  if (server == NULL || service_id == HUBOS_ID_INVALID) {
+    return false;
+  }
+
+  for (size_t index = 0; index < server->service_count; ++index) {
+    if (server->services[index].id == service_id) {
+      if (server->services[index].state == HUBOS_VM_SERVICE_RUNNING) {
+        return false;
+      }
+      for (size_t move = index + 1u; move < server->service_count; ++move) {
+        server->services[move - 1u] = server->services[move];
+      }
+      server->service_count--;
+      memset(&server->services[server->service_count], 0, sizeof(server->services[0]));
+      return true;
+    }
+  }
+
+  return false;
+}
+
+static inline void hubos_vm_server_stop_all_services(hubos_vm_server_t *server) {
+  if (server == NULL) {
+    return;
+  }
+
+  for (size_t index = 0; index < server->service_count; ++index) {
+    server->services[index].state = HUBOS_VM_SERVICE_STOPPED;
+  }
 }
 
 static inline bool hubos_vm_server_is_configured(const hubos_vm_server_t *server) {
@@ -210,6 +396,7 @@ static inline bool hubos_vm_server_fail(hubos_vm_server_t *server,
   }
   if (server->restart_policy == HUBOS_VM_RESTART_AUTO &&
       server->restart_attempts < server->max_restart_attempts) {
+    hubos_vm_server_stop_all_services(server);
     server->restart_attempts++;
     server->state = HUBOS_VM_BOOTING;
     if (out_restarting != NULL) {
@@ -219,6 +406,7 @@ static inline bool hubos_vm_server_fail(hubos_vm_server_t *server,
   }
 
   server->state = HUBOS_VM_FAILED;
+  hubos_vm_server_stop_all_services(server);
   return true;
 }
 
@@ -230,6 +418,7 @@ static inline bool hubos_vm_server_stop(hubos_vm_server_t *server) {
   server->state = HUBOS_VM_STOPPED;
   server->restart_attempts = 0;
   server->console_attached = false;
+  hubos_vm_server_stop_all_services(server);
   return true;
 }
 

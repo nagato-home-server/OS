@@ -231,7 +231,7 @@ static inline void hubos_root_task_shell_print_descriptor(const hubos_root_task_
 static inline void hubos_root_task_shell_help(const hubos_root_task_shell_io_t *io) {
   hubos_root_task_shell_puts(
     io,
-    "commands: help status services hub resolve <name> "
+    "commands: help status services boot status|complete <step> audit count|list|clear hub resolve <name> "
     "resource count|list|describe <id>|register <name>|set-state <id> <state>|quarantine <id>|retire <id> "
     "cap issue <owner> <resource> <rights> <delegatable>|describe <id>|authorize <cap> <resource> <rights>|revoke <id> "
     "session create <owner> <parent> <type>|describe <id>|set-state <id> <state>|child-count <id>|revoke-tree <id> "
@@ -240,7 +240,126 @@ static inline void hubos_root_task_shell_help(const hubos_root_task_shell_io_t *
     "storage status|bind-ns <id> <owner> <name>|release|finalize "
     "display status|bind-ns <id> <owner> <name>|release|finalize "
     "device status|owner <session>|release|reset|quarantine|clear|attach-mmio <session>|attach-irq <session>|attach-dma <session> "
-    "vm status|start|stop|restart|profile|profiles|profile <id>|vcpus <count>|guest-memory <id>|restart-policy manual|auto [count]|attach-net <session>|attach-blk <session>|attach-vgpu <session>|console status|attach|detach|write <token>|describe\n");
+    "vm status|start|complete-boot|stop|restart|fail <code>|profile|profiles|profile <id>|vcpus <count>|guest-memory <id>|restart-policy manual|auto [count]|attach-net <session>|attach-blk <session>|attach-vgpu <session>|console status|attach|detach|relay on|off [backend]|write <token>|service list|add <name> <image> <port> [session]|start <id>|stop <id>|remove <id>|describe\n");
+}
+
+static inline bool hubos_root_task_shell_parse_boot_step(const char *text,
+                                                         hubos_boot_step_t *out_step) {
+  if (text == NULL || out_step == NULL) {
+    return false;
+  }
+
+  for (hubos_boot_step_t step = HUBOS_BOOT_FIRMWARE; step < HUBOS_BOOT_STEP_COUNT; ++step) {
+    if (hubos_root_task_shell_literal_equals(text, hubos_boot_step_name(step))) {
+      *out_step = step;
+      return true;
+    }
+  }
+
+  return false;
+}
+
+static inline const char *hubos_root_task_shell_audit_event_name(hubos_audit_event_type_t type) {
+  switch (type) {
+  case HUBOS_AUDIT_RESOURCE_REGISTERED:
+    return "resource-registered";
+  case HUBOS_AUDIT_RESOURCE_DISCOVERED:
+    return "resource-discovered";
+  case HUBOS_AUDIT_RESOURCE_STATE_CHANGED:
+    return "resource-state-changed";
+  case HUBOS_AUDIT_CAPABILITY_ISSUED:
+    return "capability-issued";
+  case HUBOS_AUDIT_CAPABILITY_MINTED:
+    return "capability-minted";
+  case HUBOS_AUDIT_CAPABILITY_TRANSFERRED:
+    return "capability-transferred";
+  case HUBOS_AUDIT_CAPABILITY_REVOKED:
+    return "capability-revoked";
+  case HUBOS_AUDIT_SESSION_CREATED:
+    return "session-created";
+  case HUBOS_AUDIT_SESSION_DESTROYED:
+    return "session-destroyed";
+  case HUBOS_AUDIT_DRIVER_BOUND:
+    return "driver-bound";
+  case HUBOS_AUDIT_DRIVER_REBIND_PREPARED:
+    return "driver-rebind-prepared";
+  case HUBOS_AUDIT_DRIVER_REBOUND:
+    return "driver-rebound";
+  case HUBOS_AUDIT_DRIVER_UNBOUND:
+    return "driver-unbound";
+  case HUBOS_AUDIT_DRIVER_QUARANTINED:
+    return "driver-quarantined";
+  case HUBOS_AUDIT_DRIVER_KEY_ROTATED:
+    return "driver-key-rotated";
+  case HUBOS_AUDIT_DRIVER_KEY_REVOKED:
+    return "driver-key-revoked";
+  case HUBOS_AUDIT_DMA_MAPPED:
+    return "dma-mapped";
+  case HUBOS_AUDIT_DMA_REVOKED:
+    return "dma-revoked";
+  case HUBOS_AUDIT_DMA_ABORTED:
+    return "dma-aborted";
+  case HUBOS_AUDIT_BOOT_STEP_COMPLETED:
+    return "boot-step-completed";
+  case HUBOS_AUDIT_VM_START_REQUESTED:
+    return "vm-start-requested";
+  case HUBOS_AUDIT_VM_BOOT_COMPLETED:
+    return "vm-boot-completed";
+  case HUBOS_AUDIT_VM_FAILED:
+    return "vm-failed";
+  case HUBOS_AUDIT_VM_STOPPED:
+    return "vm-stopped";
+  case HUBOS_AUDIT_VM_RESTART_SCHEDULED:
+    return "vm-restart-scheduled";
+  case HUBOS_AUDIT_VM_RESTART_POLICY_CHANGED:
+    return "vm-restart-policy-changed";
+  }
+
+  return "unknown";
+}
+
+static inline void hubos_root_task_shell_print_boot_status(hubos_system_t *system,
+                                                           const hubos_root_task_shell_io_t *io) {
+  if (system == NULL) {
+    return;
+  }
+
+  for (hubos_boot_step_t step = HUBOS_BOOT_FIRMWARE; step < HUBOS_BOOT_STEP_COUNT; ++step) {
+    hubos_root_task_shell_puts(io, "boot.");
+    hubos_root_task_shell_puts(io, hubos_boot_step_name(step));
+    hubos_root_task_shell_puts(io, "=");
+    hubos_root_task_shell_puts(io,
+                               hubos_system_boot_step_is_complete(system, step) ?
+                                 "complete\n" :
+                                 "pending\n");
+  }
+}
+
+static inline void hubos_root_task_shell_print_audit_list(hubos_system_t *system,
+                                                          const hubos_root_task_shell_io_t *io) {
+  if (system == NULL) {
+    return;
+  }
+
+  for (size_t index = 0; index < hubos_audit_log_count(&system->audit_log); ++index) {
+    const hubos_audit_event_t *event = hubos_audit_log_get(&system->audit_log, index);
+    if (event == NULL) {
+      continue;
+    }
+    hubos_root_task_shell_puts(io, "audit.seq=");
+    hubos_root_task_shell_putu64(io, event->sequence);
+    hubos_root_task_shell_puts(io, " type=");
+    hubos_root_task_shell_puts(io, hubos_root_task_shell_audit_event_name(event->type));
+    hubos_root_task_shell_puts(io, " subject=");
+    hubos_root_task_shell_putu64(io, event->subject_id);
+    hubos_root_task_shell_puts(io, " resource=");
+    hubos_root_task_shell_putu64(io, event->resource_id);
+    hubos_root_task_shell_puts(io, " related=");
+    hubos_root_task_shell_putu64(io, event->related_id);
+    hubos_root_task_shell_puts(io, " value=");
+    hubos_root_task_shell_putu64(io, event->value);
+    hubos_root_task_shell_puts(io, "\n");
+  }
 }
 
 static inline void hubos_root_task_shell_print_vm_status(hubos_system_t *system,
@@ -301,6 +420,36 @@ static inline void hubos_root_task_shell_print_vm_console_status(hubos_system_t 
     hubos_root_task_shell_write_kv(io, "vm.console.reason=", "guest serial relay not wired");
   } else if (vm->state != HUBOS_VM_RUNNING) {
     hubos_root_task_shell_write_kv(io, "vm.console.reason=", "vm not running");
+  }
+}
+
+static inline void hubos_root_task_shell_print_vm_services(hubos_system_t *system,
+                                                           const hubos_root_task_shell_io_t *io) {
+  const hubos_vm_server_t *vm = system != NULL ? &system->vm_server : NULL;
+
+  if (vm == NULL) {
+    return;
+  }
+
+  hubos_root_task_shell_write_kv_u64(io, "vm.service.count=", vm->service_count);
+  for (size_t index = 0; index < vm->service_count; ++index) {
+    const hubos_vm_service_t *service = hubos_vm_server_get_service(vm, index);
+    if (service == NULL) {
+      continue;
+    }
+    hubos_root_task_shell_puts(io, "vm.service.id=");
+    hubos_root_task_shell_putu64(io, service->id);
+    hubos_root_task_shell_puts(io, " name=");
+    hubos_root_task_shell_puts(io, service->name);
+    hubos_root_task_shell_puts(io, " image=");
+    hubos_root_task_shell_puts(io, service->image);
+    hubos_root_task_shell_puts(io, " port=");
+    hubos_root_task_shell_putu64(io, service->port);
+    hubos_root_task_shell_puts(io, " session=");
+    hubos_root_task_shell_putu64(io, service->session_id);
+    hubos_root_task_shell_puts(io, " state=");
+    hubos_root_task_shell_puts(io, hubos_vm_service_state_name(service->state));
+    hubos_root_task_shell_puts(io, "\n");
   }
 }
 
@@ -399,6 +548,43 @@ static inline bool hubos_root_task_shell_execute(hubos_system_t *system,
   if (hubos_root_task_shell_literal_equals(argv[0], "services")) {
     hubos_root_task_shell_print_services(system, io);
     return true;
+  }
+
+  if (hubos_root_task_shell_literal_equals(argv[0], "boot")) {
+    if (argc == 2 && hubos_root_task_shell_literal_equals(argv[1], "status")) {
+      hubos_root_task_shell_print_boot_status(system, io);
+      return true;
+    }
+    if (argc == 3 && hubos_root_task_shell_literal_equals(argv[1], "complete")) {
+      hubos_boot_step_t step = HUBOS_BOOT_STEP_COUNT;
+      if (!hubos_root_task_shell_parse_boot_step(argv[2], &step)) {
+        hubos_root_task_shell_puts(io, "invalid boot step\n");
+      } else {
+        hubos_root_task_shell_puts(io,
+                                   hubos_system_complete_boot_step(system, step) ?
+                                     "boot step completed\n" :
+                                     "boot step complete failed\n");
+      }
+      return true;
+    }
+  }
+
+  if (hubos_root_task_shell_literal_equals(argv[0], "audit")) {
+    if (argc == 2 && hubos_root_task_shell_literal_equals(argv[1], "count")) {
+      hubos_root_task_shell_write_kv_u64(io,
+                                         "audit.count=",
+                                         hubos_audit_log_count(&system->audit_log));
+      return true;
+    }
+    if (argc == 2 && hubos_root_task_shell_literal_equals(argv[1], "list")) {
+      hubos_root_task_shell_print_audit_list(system, io);
+      return true;
+    }
+    if (argc == 2 && hubos_root_task_shell_literal_equals(argv[1], "clear")) {
+      hubos_audit_log_clear(&system->audit_log);
+      hubos_root_task_shell_puts(io, "audit cleared\n");
+      return true;
+    }
   }
 
   if (hubos_root_task_shell_literal_equals(argv[0], "hub") && argc == 3 &&
@@ -834,6 +1020,11 @@ static inline bool hubos_root_task_shell_execute(hubos_system_t *system,
   }
 
   if (hubos_root_task_shell_literal_equals(argv[0], "vm")) {
+    if (argc < 2) {
+      hubos_root_task_shell_print_vm_status(system, io);
+      return true;
+    }
+
     if (argc == 2 &&
         (hubos_root_task_shell_literal_equals(argv[1], "status") ||
          hubos_root_task_shell_literal_equals(argv[1], "describe"))) {
@@ -846,6 +1037,61 @@ static inline bool hubos_root_task_shell_execute(hubos_system_t *system,
     if (argc == 2 && hubos_root_task_shell_literal_equals(argv[1], "console")) {
       hubos_root_task_shell_print_vm_console_status(system, io);
       return true;
+    }
+    if (hubos_root_task_shell_literal_equals(argv[1], "service")) {
+      if (argc == 3 && hubos_root_task_shell_literal_equals(argv[2], "list")) {
+        hubos_root_task_shell_print_vm_services(system, io);
+        return true;
+      }
+      if ((argc == 6 || argc == 7) && hubos_root_task_shell_literal_equals(argv[2], "add") &&
+          hubos_root_task_shell_parse_u64(argv[5], &value0)) {
+        hubos_id_t service_id = HUBOS_ID_INVALID;
+        hubos_id_t session_id = HUBOS_ID_INVALID;
+
+        if (argc == 7 && !hubos_root_task_shell_parse_u64(argv[6], &value1)) {
+          hubos_root_task_shell_puts(io, "invalid vm service session\n");
+          return true;
+        }
+        if (argc == 7) {
+          session_id = value1;
+        }
+
+        if (hubos_system_add_vm_service(system,
+                                        argv[3],
+                                        argv[4],
+                                        (unsigned)value0,
+                                        session_id,
+                                        &service_id)) {
+          hubos_root_task_shell_write_kv_u64(io, "vm.service.id=", service_id);
+        } else {
+          hubos_root_task_shell_puts(io, "vm service add failed\n");
+        }
+        return true;
+      }
+      if (argc == 4 && hubos_root_task_shell_literal_equals(argv[2], "start") &&
+          hubos_root_task_shell_parse_u64(argv[3], &value0)) {
+        hubos_root_task_shell_puts(io,
+                                   hubos_system_start_vm_service(system, value0) ?
+                                     "vm service started\n" :
+                                     "vm service start failed\n");
+        return true;
+      }
+      if (argc == 4 && hubos_root_task_shell_literal_equals(argv[2], "stop") &&
+          hubos_root_task_shell_parse_u64(argv[3], &value0)) {
+        hubos_root_task_shell_puts(io,
+                                   hubos_system_stop_vm_service(system, value0) ?
+                                     "vm service stopped\n" :
+                                     "vm service stop failed\n");
+        return true;
+      }
+      if (argc == 4 && hubos_root_task_shell_literal_equals(argv[2], "remove") &&
+          hubos_root_task_shell_parse_u64(argv[3], &value0)) {
+        hubos_root_task_shell_puts(io,
+                                   hubos_system_remove_vm_service(system, value0) ?
+                                     "vm service removed\n" :
+                                     "vm service remove failed\n");
+        return true;
+      }
     }
     if (hubos_root_task_shell_literal_equals(argv[1], "console")) {
       if (argc == 3 && hubos_root_task_shell_literal_equals(argv[2], "status")) {
@@ -869,6 +1115,19 @@ static inline bool hubos_root_task_shell_execute(hubos_system_t *system,
                                      "vm console detach failed\n");
         return true;
       }
+      if ((argc == 4 || argc == 5) && hubos_root_task_shell_literal_equals(argv[2], "relay")) {
+        bool available = false;
+        if (!hubos_root_task_shell_parse_bool(argv[3], &available)) {
+          hubos_root_task_shell_puts(io, "invalid relay state\n");
+          return true;
+        }
+        hubos_system_set_vm_console_relay(system,
+                                          available,
+                                          argc == 5 ? argv[4] : "uart16550");
+        hubos_root_task_shell_puts(io, available ? "vm console relay enabled\n" :
+                                                 "vm console relay disabled\n");
+        return true;
+      }
       if (argc == 4 && hubos_root_task_shell_literal_equals(argv[2], "write")) {
         hubos_root_task_shell_puts(io,
                                    hubos_system_write_vm_console(system, argv[3], 0) ?
@@ -887,9 +1146,24 @@ static inline bool hubos_root_task_shell_execute(hubos_system_t *system,
       }
       return true;
     }
+    if (argc == 2 && hubos_root_task_shell_literal_equals(argv[1], "complete-boot")) {
+      hubos_root_task_shell_puts(io,
+                                 hubos_system_complete_vm_boot(system) ?
+                                   "vm boot completed\n" :
+                                   "vm complete-boot failed\n");
+      return true;
+    }
     if (argc == 2 && hubos_root_task_shell_literal_equals(argv[1], "stop")) {
       hubos_root_task_shell_puts(io,
                                  hubos_system_stop_vm(system) ? "vm stopped\n" : "vm stop failed\n");
+      return true;
+    }
+    if (argc == 3 && hubos_root_task_shell_literal_equals(argv[1], "fail") &&
+        hubos_root_task_shell_parse_u64(argv[2], &value0)) {
+      hubos_root_task_shell_puts(io,
+                                 hubos_system_fail_vm(system, (unsigned)value0) ?
+                                   "vm failed\n" :
+                                   "vm fail command failed\n");
       return true;
     }
     if (argc == 2 && hubos_root_task_shell_literal_equals(argv[1], "restart")) {
